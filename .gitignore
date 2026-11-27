@@ -1,0 +1,6 @@
+__pycache__/
+node_modules/
+/cdh_favorites.json
+/cdh_metadata.json
+/cdh_presets.json
+/cdh_ui_state.json

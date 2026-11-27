@@ -13,30 +13,56 @@
 - **GitHub**: [https://github.com/Light-x02/ComfyUI-checkpoint-Discovery-Hub](https://github.com/Light-x02/ComfyUI-checkpoint-Discovery-Hub)
 - **Node name in ComfyUI**: **Checkpoint Discovery Hub**
 
-![comfyui_checkpoint_hub](assets/preview.png)
+![Checkpoint Discovery Hub showing the model gallery and external CLIP and VAE controls](assets/468786786.png)
+
+## Changelog
+
+### 1.1.0 | ComfyUI Nodes 2.0 (V2) support and automatic model setup
+
+#### ComfyUI Nodes 2.0 and the classic canvas
+
+- The Hub works in both **ComfyUI Nodes 2.0 (V2)** and the classic canvas. Hover over a card and use the mouse wheel to scroll the gallery immediately. **Ctrl + wheel** zooms the workflow. Moving the pointer outside the gallery restores the usual canvas controls.
+- Each Hub remembers its size, position, selected model, and loader settings when you reopen a workflow. Scrolling, filtering, or loading more previews preserves the dimensions you set, including in workflows with multiple Hubs.
+
+#### Model detection and component selection
+
+- Browse bundled checkpoints and standalone diffusion models in the configured `checkpoints` and `diffusion_models` folders, including `unet`. The Hub reads safetensors headers to identify the architecture and embedded components. For example, a full Pony XL checkpoint uses its SDXL CLIP-L, CLIP-G, and VAE even when stored under `diffusion_models`.
+- For separate components, the Hub uses the detected architecture and installed ComfyUI workflow templates to select matching local files. It distinguishes FLUX.2 Klein 4B from 9B, lists available alternatives, and identifies missing components. **Auto-select** reapplies the detected configuration.
+- **Use external CLIP** and **Use external VAE** work independently. Choose your own text encoders, a different VAE, or both. Clear either checkbox to restore that component from the checkpoint. The Hub remembers these choices per model and saves them in workflows and presets.
+- SD3 supports three text encoders and HiDream-I1 supports four when their native ComfyUI loaders are available. Unknown split models can be configured manually.
+
+#### Gallery, presets, and Civitai
+
+- The redesigned toolbar separates **Models** and **Presets**. Search by model or variant name across the entire library and combine the results with folder and favorites filters.
+- Mixed-size previews fit together more closely. Missing or broken previews use compact cards. Interrupted gallery loads can be retried without duplicating cards, and stale search results no longer replace a newer query.
+- Each ComfyUI user has separate presets, favorites, defaults, and Civitai metadata. The default profile imports existing extension data on first use. Saving over a preset asks for confirmation.
+- Models with identical filenames in different locations keep separate previews, favorites, and loader settings. Civitai sync preserves the existing preview if a download fails.
+
+#### Testing
+
+- **46 automated tests passed**, including 26 browser tests covering the classic canvas and Nodes 2.0. Image generation was verified on an RTX 5080 with Pony XL, Z-Image Turbo, and FLUX, including FLUX with an external VAE and either embedded or external text encoders.
 
 <details>
-<summary>📦 Changelog</summary>
+<summary>Earlier changes</summary>
 
-### 11/10/25
+11/10/25:
 
-**Change**  
-Unified UI state storage — replaced per-node `cdh_ui_state.json` entries (e.g. `"-1_579"`, `"-1"`) with a **single global object**.  
-This improvement can fix incorrect persistence of the last settings when multiple **Checkpoint Discovery Hub** nodes were present, which could cause conflicts.
+Change: Unified UI state storage — replaced per-node cdh_ui_state.json entries (e.g. "-1_579", "-1") with a single global object.
+This improvement can fix incorrect persistence of the last settings when multiple Checkpoint Discovery Hub nodes were present, which could cause conflicts.
 
-**Migration/Cleanup**  
-Auto-detect old map-based UI state; pick the most recent valid state and **rewrite** the file to the new flat format (auto-clean).
+Migration/Cleanup: Auto-detect old map-based UI state; pick the most recent valid state and rewrite the file to the new flat format (auto-clean).
 
-**JS alignment**
-- LocalStorage key normalized (no `node.id`).
-- `/set_ui_state` no longer sends `node_id` / `gallery_id`.
-- `/get_ui_state` called **without params** — now consumes the global state.
+JS alignment:
 
-**Fix**  
-Corrected `VAELoader.vae_list()` TAESD **F1** encoder/decoder flag mapping so `taef1` appears when both files exist.
+LocalStorage key normalized (no node.id),
 
-**Backward-compat**  
-Old files are still read once and transparently migrated.
+/set_ui_state no longer sends node_id / gallery_id,
+
+/get_ui_state called without params — now consumes the global state.
+
+Fix: Corrected VAELoader.vae_list() TAESD F1 encoder/decoder flag mapping so taef1 appears when both files exist.
+
+Backward-compat: Old files are still read once and transparently migrated.
 
 </details>
 
@@ -44,11 +70,13 @@ Old files are still read once and transparently migrated.
 
 ## ✨ Main Features
 
-- **Model browser**: display checkpoints by folder and type.
+- **Model browser**: browse ComfyUI’s configured diffusion model and checkpoint folders.
 - **Presets system**: save, rename, and reapply model setups instantly.
 - **Favorites**: mark and filter only your starred checkpoints.
 - **Civitai sync**: fetch metadata and preview images directly from Civitai.
-- **Custom clip labels**: auto-renames CLIP 1/2 labels (e.g. *t5xxl*, *clip-l*).
+- The Hub remembers loader settings for each model in your ComfyUI user profile. Opening a workflow or applying a preset uses the settings saved with it.
+- Selecting a model inspects its safetensors header and reuses embedded text encoders and VAEs. For separate components, the Hub matches the detected architecture or an installed ComfyUI workflow template to local files. When multiple versions match, it selects one and lists the alternatives. Missing components appear in the toolbar.
+- SD3 and HiDream-I1 support three and four encoders respectively when their native ComfyUI loaders are available. These loaders use ComfyUI’s default device.
 - **Smart UI restore**: automatically remembers all selections after restart.
 - **Modern design**: adaptive layout, quick access buttons, dark-themed interface.
 
@@ -73,15 +101,20 @@ Restart ComfyUI after cloning.
 ## 🚀 Usage
 
 Outputs:
-- **MODEL**, **CLIP**, and **VAE** with selected checkpoint configuration.
-- All current selections are automatically saved and restored.
+- **MODEL**, **CLIP** and **VAE** supply the components of the selected configuration.
+- **model_name** returns the model's relative filename, including its subfolder.
+
+Click a model card in `checkpoints` or `diffusion_models` (including `unet`). A bundled Pony XL checkpoint uses its embedded SDXL encoders and VAE in either folder. Enable **Use external CLIP** to select your text encoders or **Use external VAE** to select a VAE. You can enable both together. Clear either checkbox to restore that component from the checkpoint. Workflows and presets remember both choices. For split models, check the selected components in the toolbar. Use **Auto-select** to replace a saved choice with the detected configuration. Unknown split models can be configured manually.
+
+Each Hub stores its selection inside the workflow. A newly added Hub can start with the most recent settings for the current user.
 
 ### Toolbar Controls
-- **Folder**: filter by model directory.
+- **Folder** filters by model directory. **Search models** matches words anywhere in the filename across all pages and can be combined with Folder and Favorites.
 - **UNet dtype / CLIP type / Device**: quick model configuration.
-- **Save / Load Preset**: manage model setups.
+- **Presets** lets you load a saved setup or use **Save as…**. When a name already exists, choose **Replace** or **Choose another name**.
 - **Favorites**: toggle starred checkpoints.
-- **Gallery ON/OFF**: collapse or expand the full model browser.
+- For a bundled checkpoint, enable **Use external CLIP** or **Use external VAE** to show the corresponding file selectors.
+- **Gallery ON/OFF** shows or hides the previews. Drag the node corner to resize it. The workflow saves each node’s size and position.
 
 ---
 
@@ -101,6 +134,9 @@ Outputs:
 ---
 
 ## Compatibility
+
+The gallery supports the classic canvas and Nodes 2.0. Older workflows that identify a diffusion model by its filename keep using that model.
+
 Compatible with the extension [ComfyUI-ImageMetadataExtension](https://github.com/edelvarden/ComfyUI-ImageMetadataExtension). This integration ensures metadata compatibility with **Civitai**, allowing details such as model to be correctly captured and displayed on the Civitai platform.
 
 ---

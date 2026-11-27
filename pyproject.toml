@@ -1,7 +1,7 @@
 [project]
 name = "checkpoint-discovery-hub"
 description = "🧬 Checkpoint Discovery Hub — An advanced browser for your ComfyUI models. Easily explore, filter, and load your checkpoints, manage presets, favorites, and Civitai metadata — all from a sleek and intuitive interface."
-version = "1.0.3"
+version = "1.1.0"
 license = {file = "LICENSE"} 
 # classifiers = [
 #     # For OS-independent nodes (works on all operating systems)
@@ -20,7 +20,7 @@ license = {file = "LICENSE"}
 #     "Environment :: GPU :: Apple Metal",    # Apple Metal support
 # ]
 
-dependencies = ["numpy>=1.21.0", "Pillow>=9.0.0", "aiohttp>=3.8.0", "requests>=2.28.0", "tqdm>=4.65.0"]
+dependencies = ["aiohttp>=3.8.0", "Pillow>=9.0.0"]
 
 [project.urls]
 Repository = "https://github.com/Light-x02/ComfyUI-checkpoint-Discovery-Hub"
