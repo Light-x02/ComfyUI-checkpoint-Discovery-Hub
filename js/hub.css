@@ -289,6 +289,17 @@
 .cdh-widget :is(.cdh-card-btn, .cdh-star, .cdh-open):hover { background: #304049; color: var(--cdh-text); }
 .cdh-widget .cdh-star.on { color: #f5d387; }
 .cdh-widget .cdh-sync.loading { color: var(--cdh-accent); }
+.cdh-widget .cdh-preview-panel {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 5px;
+    padding: 8px;
+    border-top: 1px solid var(--cdh-line);
+    cursor: auto;
+}
+.cdh-widget .cdh-preview-panel dl { margin: 3px 0 0; overflow-wrap: anywhere; user-select: text; }
+.cdh-widget .cdh-preview-panel dt { color: var(--cdh-muted); font-size: 11px; }
+.cdh-widget .cdh-preview-panel dd { margin: 0 0 4px; max-height: 7em; overflow-y: auto; white-space: pre-wrap; }
 .cdh-widget .cdh-empty { text-align: center; padding: 22px 8px; color: var(--cdh-muted); }
 
 .cdh-widget .cdh-foot {

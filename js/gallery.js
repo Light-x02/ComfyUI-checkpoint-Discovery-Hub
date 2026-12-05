@@ -139,6 +139,7 @@ export function createGallery(root, { onSelect, onFolderResolved }) {
         };
         markSelected(selectedModel === item.name);
         card.addEventListener("click", (event) => {
+            if (event.target.closest(".cdh-preview-panel")) return;
             const control = event.target.closest("button, a, video");
             if (control && control !== name) return;
             selectedModel = item.name;
@@ -190,17 +191,19 @@ export function createGallery(root, { onSelect, onFolderResolved }) {
         const mediaWrap = document.createElement("div");
         mediaWrap.className = "cdh-media-wrap";
         const sync = actionButton("cdh-card-btn cdh-sync", "Sync with Civitai", "☁", async () => {
-            edit.disabled = true;
+            edit.disabled = choose.disabled = latest.disabled = true;
             sync.classList.add("loading");
+            setStatus("Looking up " + filename + " on Civitai…");
             try {
                 const res = await postJSON("/localckptgallery/sync_civitai", { ckpt_name: item.name }, { timeoutMs: null });
                 if (!active || !elGrid.contains(card)) return;
                 Object.assign(item, res.metadata);
                 mediaWrap.replaceChildren(cardMedia(item));
                 setLink(item.download_url);
+                showInfo();
                 setStatus(res.warning || "Synced " + modelName);
             } finally {
-                edit.disabled = false;
+                edit.disabled = choose.disabled = latest.disabled = false;
                 sync.classList.remove("loading");
             }
         });
@@ -218,6 +221,67 @@ export function createGallery(root, { onSelect, onFolderResolved }) {
             }
         });
         mediaWrap.append(cardMedia(item));
+
+        const panel = document.createElement("section");
+        panel.className = "cdh-preview-panel";
+        panel.hidden = true;
+        const details = document.createElement("dl");
+        const showInfo = () => {
+            details.replaceChildren();
+            const info = item.civitai || {};
+            const image = info.image || {};
+            for (const [label, value] of [
+                ["Model", info.model], ["Version", info.version], ["Base model", info.base_model],
+                ["Trigger words", Array.isArray(info.trained_words) ? info.trained_words.join(", ") : ""],
+                ["Civitai image", [image.id && "#" + image.id, image.width && image.height && image.width + " × " + image.height].filter(Boolean).join(" · ")],
+                ["Prompt", image.prompt], ["Negative prompt", image.negativePrompt], ["Sampler", image.sampler],
+                ["Steps", image.steps], ["CFG", image.cfgScale], ["Seed", image.seed],
+            ]) {
+                if (!value) continue;
+                const term = document.createElement("dt");
+                const description = document.createElement("dd");
+                term.textContent = label;
+                description.textContent = value;
+                details.append(term, description);
+            }
+            details.hidden = !details.childElementCount;
+        };
+        showInfo();
+        const preview = actionButton("cdh-card-btn", "Preview and model info", "▧", () => {
+            panel.hidden = !panel.hidden;
+            preview.setAttribute("aria-expanded", String(!panel.hidden));
+        });
+        preview.setAttribute("aria-expanded", "false");
+        const fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.accept = "image/png,image/jpeg,image/webp,image/gif,image/avif";
+        fileInput.hidden = true;
+        const savePreview = async (file) => {
+            choose.disabled = latest.disabled = sync.disabled = edit.disabled = true;
+            try {
+                const query = new URLSearchParams({ ckpt_name: item.name, source: file ? "file" : "latest" });
+                setStatus(file ? "Saving preview…" : "Looking for the latest image generated with " + filename + "…");
+                const res = await getJSON("/localckptgallery/set_preview?" + query, {
+                    method: "POST", body: file, timeoutMs: null,
+                });
+                if (!active || !elGrid.contains(card)) return;
+                Object.assign(item, res);
+                mediaWrap.replaceChildren(cardMedia(item));
+                setStatus("Preview saved · " + (file?.name || res.filename));
+            } finally {
+                choose.disabled = latest.disabled = sync.disabled = edit.disabled = false;
+            }
+        };
+        const choose = actionButton("cdh-btn", "Choose image from computer", "Choose image…", () => fileInput.click());
+        const latest = actionButton("cdh-btn", "Use latest generated image", "Use latest generation", () => savePreview(null));
+        fileInput.addEventListener("change", async () => {
+            const file = fileInput.files[0];
+            fileInput.value = "";
+            if (!file) return;
+            try { await savePreview(file); }
+            catch (err) { if (active && elGrid.contains(card)) setStatus(err.message); }
+        });
+        panel.append(choose, latest, fileInput, details);
 
         const meta = document.createElement("div");
         meta.className = "cdh-meta";
@@ -241,8 +305,8 @@ export function createGallery(root, { onSelect, onFolderResolved }) {
         folder.title = folderLabel(folderPath);
         folder.textContent = folderPath === "." || folderPath === "/checkpoints"
             ? folder.title : folderPath.split("/").pop();
-        meta.append(folder, sync, edit, star, open);
-        card.append(mediaWrap, name, meta);
+        meta.append(folder, sync, preview, edit, star, open);
+        card.append(mediaWrap, name, meta, panel);
         return card;
     };
 

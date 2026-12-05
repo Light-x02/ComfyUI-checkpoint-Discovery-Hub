@@ -9,11 +9,11 @@ import unittest
 from importlib import util
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import web
-from PIL import Image
+from PIL import Image, PngImagePlugin
 
 
 MODULE = Path(__file__).resolve().parents[1] / "__init__.py"
@@ -418,7 +418,7 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
             lookups.append(digest)
             entered.set()
             await release.wait()
-            return "https://civitai.com/models/42", ""
+            return "https://civitai.com/models/42?modelVersionId=7", {"version_id": 7}, ""
 
         async def sync():
             return self.data(await self.hub.cdh_sync_civitai(Request({"ckpt_name": source.name})))
@@ -483,3 +483,128 @@ class HubTests(unittest.IsolatedAsyncioTestCase):
         await download()
         self.assertEqual(preview.read_bytes(), b"hand-picked thumbnail")
         self.assertFalse(list(model.parent.glob("*.tmp")))
+
+    async def test_civitai_recovers_missing_version_cover_and_persists_image_details(self):
+        name = os.path.join("Krea 2", "SICK_OLLIE_Krea2_BF16.safetensors")
+        model = self.model("diffusion_models", name)
+        digest = hashlib.sha256(model.read_bytes()).hexdigest()
+        version = {"id": 71, "modelId": 42, "model": {"name": "Sick Ollie"}, "name": "BF16",
+                   "baseModel": "Krea 2", "trainedWords": [], "images": []}
+        gallery = "https://civitai.com/api/v1/images?modelVersionId=71&limit=6&type=image&withMeta=true"
+        image = {"type": "image", "id": 50, "url": "https://image.civitai.red/a/cover.webp",
+                 "width": 8, "height": 4, "meta": {"seed": 0, "steps": 14}}
+        data = io.BytesIO()
+        Image.new("RGB", (8, 4), "red").save(data, format="WEBP")
+        requests = []
+        class Reply:
+            def __init__(self, value=None, body=b"", status=200):
+                self.status, self.value, self.body = status, value, body
+                self.content_type, self.content_length, self.content = "image/webp", len(body), self
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            async def json(self): return self.value
+            async def iter_chunked(self, size): yield self.body
+        class Session(Reply):
+            def get(self, url, **kwargs):
+                requests.append(url)
+                return {
+                    f"https://civitai.com/api/v1/model-versions/by-hash/{digest}": Reply(version),
+                    gallery: Reply({"items": [{**image, "url": "https://image.civitai.com/deleted"}, image]}),
+                    "https://image.civitai.com/deleted": Reply(status=404),
+                    image["url"]: Reply(body=data.getvalue())
+                }[url]
+        with patch.object(self.hub.civitai.aiohttp, "ClientSession", return_value=Session()):
+            res = self.data(await self.hub.cdh_sync_civitai(Request({"ckpt_name": name})))
+            self.assertFalse(res["warning"])
+            self.assertEqual(res["metadata"]["civitai"]["image"]["seed"], "0")
+            self.assertTrue(res["metadata"]["download_url"].endswith("42?modelVersionId=71"))
+            self.assertEqual(model.with_suffix(".webp").read_bytes(), data.getvalue())
+            self.data(await self.hub.cdh_sync_civitai(Request({"ckpt_name": name})))
+            self.assertEqual(requests.count(image["url"]), 1)
+        listing = self.data(await self.hub.cdh_get_checkpoints(Request()))
+        self.assertEqual(listing["checkpoints"][0]["civitai"], res["metadata"]["civitai"])
+
+    async def test_sync_reports_missing_images_and_can_retrieve_separate_image_metadata(self):
+        source = self.model("diffusion_models", "test.safetensors")
+        version = {"id": 7, "modelId": 10, "name": "BF16", "images": []}
+        with patch.object(self.hub.civitai, "_api_json", AsyncMock(side_effect=[version, {"items": []}])):
+            res = self.data(await self.hub.cdh_sync_civitai(Request({"ckpt_name": source.name})))
+            self.assertIn("no downloadable preview", res["warning"])
+            self.assertEqual(res["metadata"]["civitai"]["version"], "BF16")
+            self.assertIsNone(res["metadata"]["preview_url"])
+        lookup = AsyncMock(return_value={"items": [{"id": 55, "meta": {"seed": "wrong"}},
+                                                   {"id": 8, "meta": {"seed": 123}}]})
+        with patch.object(self.hub.civitai, "_api_json", lookup):
+            info = await self.hub.civitai._image_info(None, {"id": 8, "width": 90})
+            self.assertEqual(info, {"id": 8, "width": 90, "seed": "123"})
+
+    async def test_custom_preview_upload_and_latest_generation_follow_the_output_branch(self):
+        name = os.path.join("Krea 2", "SICK_OLLIE_Krea2_BF16.safetensors")
+        model = self.model("diffusion_models", name)
+        target = Path(str(model) + ".cdh-preview.webp")
+        original = model.with_suffix(".jpg")
+        original.write_bytes(b"existing preview")
+        out = self.root / "output"
+        out.mkdir()
+        data = io.BytesIO()
+        Image.new("RGB", (8, 6), "red").save(data, format="PNG")
+
+        async def upload(content):
+            request = Request(ckpt_name=name, source="file")
+            async def chunks(size): yield content
+            request.content = SimpleNamespace(iter_chunked=chunks)
+            return await self.hub.cdh_set_preview(request)
+
+        first = self.data(await upload(data.getvalue()))
+        with Image.open(target) as img:
+            self.assertEqual(img.size, (8, 6))
+        uploaded = target.read_bytes()
+        self.assertEqual((await upload(b"broken")).status, 400)
+        self.assertEqual(target.read_bytes(), uploaded)
+        self.assertEqual(original.read_bytes(), b"existing preview")
+
+        other = "/checkpoints/" + name.replace(os.sep, "/")
+        graph = {
+            "1": {"class_type": "CheckpointDiscoveryHub", "inputs": {"selection_data": json.dumps({"ckpt": name})}},
+            "2": {"class_type": "CheckpointDiscoveryHub", "inputs": {"selection_data": json.dumps({"ckpt": other})}},
+            "3": {"class_type": "KSampler", "inputs": {"model": ["1", 0], "latent_image": ["7", 0]}},
+            "4": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["2", 2]}},
+            "5": {"class_type": "SaveImage", "inputs": {"images": ["4", 0]}},
+        }
+        def png(file, graph, timestamp):
+            meta = PngImagePlugin.PngInfo()
+            meta.add_text("prompt", json.dumps(graph))
+            Image.new("RGB", (16, 8), "blue").save(out / file, pnginfo=meta)
+            os.utime(out / file, (timestamp, timestamp))
+        png("older.png", graph, 1000)
+        wrong = json.loads(json.dumps(graph))
+        wrong["3"]["inputs"]["model"] = ["2", 0]
+        png("other.png", wrong, 3000)
+        mixed = {**graph, "6": {"class_type": "SaveImage", "inputs": {"images": ["7", 0]}},
+                 "7": {"class_type": "LoadImage", "inputs": {}}}
+        png("unknown-branch.png", mixed, 4000)
+        history = {}
+        queue = SimpleNamespace(get_history=lambda: history)
+        with patch.object(self.hub.server.PromptServer.instance, "prompt_queue", queue, create=True), \
+             patch.object(self.folders, "get_output_directory", return_value=out, create=True), \
+             patch.object(self.folders, "get_temp_directory", return_value=self.root / "temp", create=True):
+            async def latest(): return await self.hub.cdh_set_preview(Request(ckpt_name=name, source="latest"))
+            saved = self.data(await latest())
+            self.assertEqual(saved["filename"], "older.png")
+            self.assertNotEqual(saved["preview_url"], first["preview_url"])
+            history["job"] = {"prompt": [0, "job", mixed], "outputs": {
+                "5": {"images": [{"type": "output", "filename": "latest.jpg"}]},
+                "6": {"images": [{"type": "output", "filename": "unknown-branch.png"}]}}}
+            Image.new("RGB", (7, 9)).save(out / "latest.jpg")
+            self.assertEqual(self.data(await latest())["filename"], "latest.jpg")
+            with Image.open(target) as img:
+                self.assertEqual(img.size, (7, 9))
+            (out / "latest.jpg").unlink()
+            (out / "older.png").unlink()
+            self.assertEqual((await latest()).status, 404)
+            self.assertTrue(target.is_file())
+            temporary = self.root / "temp"
+            temporary.mkdir()
+            Image.new("RGB", (11, 12)).save(temporary / "session.png")
+            history["job"]["outputs"]["5"]["images"] = [{"type": "temp", "filename": "session.png"}]
+            self.assertEqual(self.data(await latest())["filename"], "session.png")

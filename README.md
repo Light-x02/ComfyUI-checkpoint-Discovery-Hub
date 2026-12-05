@@ -17,6 +17,12 @@
 
 ## Changelog
 
+### 2026-12-06 | Civitai sync and custom checkpoint previews
+
+- **Sync with Civitai** links to the exact model version identified by the file's SHA-256. If a cover is missing or unreadable, the Hub tries other images from that version and reports when none are available.
+- Open **Preview and model info** on a card to see the model name, version, base model, trigger words, and available generation details for the Civitai image.
+- **Choose image…** sets a thumbnail from your computer. **Use latest generation** finds an output or session preview generated with that checkpoint. After a restart, saved PNGs with an identifiable workflow can still be matched. The Hub keeps custom thumbnails when syncing again.
+
 ### 1.1.0 | ComfyUI Nodes 2.0 (V2) support and automatic model setup
 
 #### ComfyUI Nodes 2.0 and the classic canvas
@@ -128,7 +134,9 @@ Each Hub stores its selection inside the workflow. A newly added Hub can start w
 
 ## 🖼️ Civitai Integration
 
-- **Sync**: fetch and save preview images and metadata for local models.
+- **Sync with Civitai** looks up the exact file by SHA-256, saves the model and version details, and tries other images from that version if the first preview is unavailable.
+- Open **Preview and model info** on a card to see the Civitai details, including image dimensions and generation settings when available.
+- **Choose image…** uses an image from your computer. **Use latest generation** finds the newest saved output or session preview attributable to that model. After a restart it can also identify saved PNGs from their embedded workflows. Both actions save a separate thumbnail next to the model and preserve the original image.
 - **Open ↗**: directly open the Civitai page after syncing.
 
 ---

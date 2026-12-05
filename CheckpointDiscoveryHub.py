@@ -2,6 +2,7 @@
 # https://github.com/Light-x02/ComfyUI-checkpoint-Discovery-Hub
 
 import asyncio
+import io
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ import nodes
 import server
 
 from . import civitai
+from .checkpoint_previews import latest_output, save_thumbnail
 from .model_detection_hub import model_layout, template_recipes
 from .civitai import safe_web_url
 from .model_files import CHECKPOINT_PREFIX, _model_parts, _model_file, _preview_asset, get_ckpt_preview_asset_info, resolve_model_path
@@ -262,6 +264,7 @@ async def cdh_sync_civitai(request):
     stamp = civitai.file_stamp(path)
     entry = load_metadata(request).get(name, {})
     initial_url = entry.get("download_url")
+    keep_image = bool(entry.get("civitai", {}).get("image") and get_ckpt_preview_asset_info(name)[0])
     digest = entry.get("hash")
     if entry.get("hash_file") != stamp or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
         digest = await civitai.hash_model(path, stamp)
@@ -269,16 +272,21 @@ async def cdh_sync_civitai(request):
         metadata.setdefault(name, {}).update(hash=digest, hash_file=stamp)
         _save_data(request, "cdh_metadata.json", metadata)
 
-    remote_url, warning = await civitai.sync_model(name, path, stamp, digest)
+    remote_url, details, warning = await civitai.sync_model(name, path, stamp, digest)
     metadata = load_metadata(request)
     entry = metadata.setdefault(name, {})
+    previous = entry.get("civitai") or {}
+    if (keep_image or "image" not in details) and previous.get("version_id") == details["version_id"] and previous.get("image"):
+        details = {**details, "image": previous["image"]}
+    entry["civitai"] = details
     if entry.get("download_url") == initial_url:
         entry["download_url"] = remote_url
-        _save_data(request, "cdh_metadata.json", metadata)
+    _save_data(request, "cdh_metadata.json", metadata)
     local_url, local_type = get_ckpt_preview_asset_info(name)
     return web.json_response({
         "status": "ok", "warning": warning,
-        "metadata": {"preview_url": local_url, "preview_type": local_type, "download_url": safe_web_url(entry.get("download_url"))},
+        "metadata": {"preview_url": local_url, "preview_type": local_type, "civitai": details,
+                     "download_url": safe_web_url(entry.get("download_url"))},
     })
 
 
@@ -345,6 +353,7 @@ def _catalogue_page(folder_filter, selected, favorites_only, page, per_page, met
             "layout": layout, "name": model_id, "model_name": name, "category": category, "folder": folder,
             "preview_url": url or "", "preview_type": media_type,
             "download_url": safe_web_url(entry.get("download_url", "")),
+            "civitai": entry.get("civitai", {}),
             "tags": entry.get("tags", []), "is_favorite": bool(favorites.get(model_id)),
         })
     return {"checkpoints": cards, "folders": sorted(folders, key=str.casefold),
@@ -383,6 +392,39 @@ async def cdh_preview(request):
     if not path or request.query.get("filename", os.path.basename(path)) != os.path.basename(path):
         raise web.HTTPNotFound()
     return web.FileResponse(path, headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'"})
+
+
+@server.PromptServer.instance.routes.post("/localckptgallery/set_preview")
+@_api_errors
+async def cdh_set_preview(request):
+    name = request.query.get("ckpt_name", "")
+    try:
+        model_path = resolve_model_path(name)
+    except (ValueError, FileNotFoundError):
+        raise web.HTTPNotFound(text="Model not found.") from None
+    mode = request.query.get("source")
+    filename = ""
+    if mode == "file":
+        source = io.BytesIO()
+        async for chunk in request.content.iter_chunked(65536):
+            if source.tell() + len(chunk) > civitai._PREVIEW_LIMIT:
+                raise web.HTTPBadRequest(text="Choose an image under 32 MiB.")
+            source.write(chunk)
+        source.seek(0)
+    elif mode == "latest":
+        history = server.PromptServer.instance.prompt_queue.get_history()
+        source = await asyncio.to_thread(latest_output, name, folder_paths.get_output_directory(), history, folder_paths.get_temp_directory())
+        if source is None:
+            raise web.HTTPNotFound(text="No generated image could be matched to this checkpoint.")
+        filename = source.name
+    else:
+        raise web.HTTPBadRequest(text="Choose a local file or the latest generated image.")
+    try:
+        await asyncio.to_thread(save_thumbnail, source, model_path)
+    except ValueError as exc:
+        raise web.HTTPBadRequest(text=str(exc)) from None
+    url, kind = get_ckpt_preview_asset_info(name)
+    return web.json_response({"preview_url": url, "preview_type": kind, "filename": filename})
 
 
 # ----- SECTION: Native loader options -----

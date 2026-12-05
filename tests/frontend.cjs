@@ -309,6 +309,36 @@ for (const vue of [false, true]) {
     } finally { await context.close() }
   })
 
+  test(label + ' sets card previews from a selected file and the latest generation', async () => {
+    const { page, context } = await startEditor(vue, newState())
+    try {
+      const calls = []
+      await page.route('**/localckptgallery/set_preview?*', async route => {
+        const query = new URL(route.request().url()).searchParams
+        const source = query.get('source')
+        calls.push([query.get('ckpt_name'), source, route.request().postDataBuffer()?.length])
+        await route.fulfill({ json: { preview_url: '/hub-test-preview.png?v=' + calls.length,
+          preview_type: 'image', filename: source === 'latest' ? 'SavedOutput.png' : '' } })
+      })
+      const id = await addHub(page, 3)
+      const card = page.locator('.cdh-card').nth(1)
+      const ckpt = await card.getAttribute('data-ckpt')
+      const before = await promptInputs(page, id)
+      await card.getByRole('button', {name: /Preview and model info/}).press('Enter')
+      const picker = page.waitForEvent('filechooser')
+      await card.getByRole('button', {name: /Choose image from computer/}).click()
+      const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAOb0F1EAAAAASUVORK5CYII=', 'base64')
+      await (await picker).setFiles({name: 'Picked.png', mimeType: 'image/png', buffer: bytes})
+      await page.waitForFunction(() => document.querySelector('.cdh-status').textContent.includes('Picked.png'))
+      await card.getByRole('button', {name: /Use latest generated image/}).press('Enter')
+      await page.waitForFunction(() => document.querySelector('.cdh-status').textContent.includes('SavedOutput.png'))
+      assert.deepEqual(calls.map(c => c.slice(0, 2)), [[ckpt, 'file'], [ckpt, 'latest']])
+      assert.equal(calls[0][2], bytes.length)
+      assert.match(await card.locator('img').getAttribute('src'), /v=2$/)
+      assert.deepEqual(await promptInputs(page, id), before)
+    } finally { await context.close() }
+  })
+
   test(label + ' packs mixed previews, keeps missing media compact and restores a synced thumbnail', async () => {
     const { page, context } = await startEditor(vue, newState())
     try {
@@ -360,11 +390,14 @@ for (const vue of [false, true]) {
       }
       await selectCard(page, id, models[3].name)
       await page.route('**/localckptgallery/sync_civitai', route => route.fulfill({json: {
-        metadata: {preview_type: 'image', preview_url: '/test-media/panorama'}
+        metadata: {preview_type: 'image', preview_url: '/test-media/panorama',
+          civitai: {model: 'Sick Ollie', version: 'BF16', image: {width: 120, height: 30, steps: '14'}}}
       }}))
       await card(3).locator('.cdh-sync').press('Enter')
       await page.waitForFunction(() => document.querySelector('.cdh-card.selected img')?.naturalWidth > 0)
       assert.equal(await card(3).locator('.cdh-no-preview').count(), 0)
+      await card(3).getByRole('button', {name: /Preview and model info/}).press('Enter')
+      assert.deepEqual(await card(3).locator('dd').allTextContents(), ['Sick Ollie', 'BF16', '120 × 30', '14'])
       assert.equal(JSON.parse((await promptInputs(page, id)).selection_data).ckpt, models[3].name)
     } finally { await context.close() }
   })
@@ -461,6 +494,7 @@ for (const vue of [false, true]) {
       // Some older workflows only have the widget sequence, including the former gallery widget.
       const legacy = workflow.nodes.find(n => String(n.id) === String(a))
       delete legacy.properties.__cdh
+      delete legacy.widgets_values_named
       const selection = {
         ckpt: first, weight_dtype: 'fp8_e4m3fn',
         clip: { type: 'flux', device: 'cpu', clip_name_1: 'clip_l.safetensors', clip_name_2: 'None' },

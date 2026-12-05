@@ -6,7 +6,7 @@ import folder_paths
 
 
 VIDEO_EXTENSIONS = ['.mp4', '.webm', '.mov', '.avi']
-IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif']
+IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif']
 
 
 CHECKPOINT_PREFIX = "/checkpoints/"
@@ -44,7 +44,10 @@ def resolve_model_path(model_id):
 def _preview_asset(model_id, resolve_dir=Path.resolve):
     model_path = _model_file(*_model_parts(model_id), resolve_dir=resolve_dir)
     base = os.path.splitext(model_path)[0]
-    for ext in IMAGE_EXTENSIONS + VIDEO_EXTENSIONS:
+    custom = model_path + '.cdh-preview.webp'
+    if os.path.isfile(custom) and not os.path.islink(custom):
+        return custom, "image"
+    for ext in [*IMAGE_EXTENSIONS, *VIDEO_EXTENSIONS, *('.preview' + e for e in IMAGE_EXTENSIONS)]:
         path = base + ext
         if os.path.isfile(path) and not os.path.islink(path):
             return path, "video" if ext in VIDEO_EXTENSIONS else "image"
@@ -58,4 +61,8 @@ def get_ckpt_preview_asset_info(model_id, resolve_dir=Path.resolve):
         return None, "none"
     if not path:
         return None, "none"
-    return "/localckptgallery/preview?" + urlencode({"ckpt_name": model_id}), media_type
+    try:
+        revision = os.stat(path).st_mtime_ns
+    except FileNotFoundError:
+        return None, "none"
+    return "/localckptgallery/preview?" + urlencode({"ckpt_name": model_id, "v": revision}), media_type
